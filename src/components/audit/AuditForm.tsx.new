@@ -1,0 +1,442 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { useForm, SubmitHandler, Resolver } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { api } from "@/lib/api";
+import { useOfflineStore } from "@/features/offline/store";
+import { v4 as uuid } from "uuid";
+
+// Zod schema for form validation
+const AuditSchema = z.object({
+  oilMl: z
+    .preprocess((val) => {
+      if (val === "" || val === null || typeof val === "undefined") return undefined;
+      if (typeof val === "string") return Number(val);
+      return val;
+    }, z.number().min(0, "Must be a positive number").max(500, "Value seems too high")),
+  mealType: z.enum(["breakfast", "lunch", "dinner", "snack"], {
+    required_error: "Please select a meal type",
+  }),
+  foodItems: z.string().min(1, "Please list the main food items"),
+  healthMetrics: z.object({
+    calories: z.number().min(0).optional(),
+    fatGrams: z.number().min(0).optional(),
+    sugarGrams: z.number().min(0).optional(),
+    proteinGrams: z.number().min(0).optional(),
+  }).optional(),
+  healthNotes: z.string().optional(),
+  isIot: z.boolean().default(false),
+  iotDeviceId: z.string().optional(),
+});
+
+type AuditFormData = z.infer<typeof AuditSchema>;
+
+export default function AuditForm({ householdId }: { householdId: string }) {
+  // State for UI
+  const [showHealthMetrics, setShowHealthMetrics] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [resultMsg, setResultMsg] = useState<string | null>(null);
+  const [healthRisk, setHealthRisk] = useState<{level: 'low' | 'medium' | 'high'; message: string} | null>(null);
+
+  // Form handling
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setValue,
+    watch,
+    formState: { errors },
+  } = useForm<AuditFormData>({
+    resolver: zodResolver(AuditSchema) as unknown as Resolver<AuditFormData>,
+  });
+
+  // Refs
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  // Offline store
+  const addJob = useOfflineStore((s: any) => s.addJob);
+
+  // Camera handling
+  const startCamera = async () => {
+    setCapturing(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        streamRef.current = stream;
+      }
+    } catch (err) {
+      console.error("Error accessing camera:", err);
+      setResultMsg("❌ Could not access camera. Please check permissions.");
+      setCapturing(false);
+    }
+  };
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    setCapturing(false);
+  };
+
+  const takeSnapshot = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
+    
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const file = new File([blob], 'capture.jpg', { type: 'image/jpeg' });
+      setFile(file);
+      setPreview(URL.createObjectURL(file));
+      stopCamera();
+    }, 'image/jpeg', 0.8);
+  };
+
+  // Form submission
+  const onSubmit: SubmitHandler<AuditFormData> = async (data) => {
+    setSubmitting(true);
+    setResultMsg(null);
+
+    try {
+      const formData = new FormData();
+      if (file) {
+        formData.append('image', file);
+      }
+      formData.append('data', JSON.stringify({
+        ...data,
+        householdId,
+        timestamp: new Date().toISOString(),
+      }));
+
+      if (navigator.onLine) {
+        await api.post(`/audits`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        setResultMsg('✅ Audit submitted successfully');
+        reset();
+        setFile(null);
+        setPreview(null);
+      } else {
+        // Handle offline
+        const job = {
+          id: uuid(),
+          path: '/audits',
+          payload: formData,
+          createdAt: Date.now(),
+        };
+        addJob(job);
+        setResultMsg('📱 Data saved locally and will sync when online');
+        reset();
+        setFile(null);
+        setPreview(null);
+      }
+    } catch (error) {
+      console.error('Error submitting audit:', error);
+      setResultMsg('❌ Error submitting audit. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Cleanup
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview);
+      stopCamera();
+    };
+  }, [preview]);
+
+  return (
+    <div className="max-w-2xl mx-auto p-4">
+      <h2 className="text-2xl font-bold mb-6">Meal Audit</h2>
+      
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+        {/* Meal Type */}
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-gray-700">
+            Meal Type <span className="text-red-500">*</span>
+          </label>
+          <select
+            {...register('mealType')}
+            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+          >
+            <option value="">Select a meal type</option>
+            <option value="breakfast">Breakfast</option>
+            <option value="lunch">Lunch</option>
+            <option value="dinner">Dinner</option>
+            <option value="snack">Snack</option>
+          </select>
+          {errors.mealType && (
+            <p className="mt-1 text-sm text-red-600">{errors.mealType.message}</p>
+          )}
+        </div>
+
+        {/* Oil Amount */}
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-gray-700">
+            Oil Used (ml) <span className="text-red-500">*</span>
+          </label>
+          <input
+            type="number"
+            step="0.1"
+            {...register('oilMl')}
+            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+            placeholder="e.g., 15.5"
+          />
+          {errors.oilMl && (
+            <p className="mt-1 text-sm text-red-600">{errors.oilMl.message}</p>
+          )}
+        </div>
+
+        {/* Food Items */}
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-gray-700">
+            Food Items <span className="text-red-500">*</span>
+          </label>
+          <input
+            type="text"
+            {...register('foodItems')}
+            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+            placeholder="e.g., Rice, Dal, Vegetables"
+          />
+          {errors.foodItems && (
+            <p className="mt-1 text-sm text-red-600">{errors.foodItems.message}</p>
+          )}
+        </div>
+
+        {/* Image Upload */}
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-gray-700">
+            Food Photo (Optional)
+          </label>
+          {!capturing ? (
+            <div className="flex space-x-4">
+              <button
+                type="button"
+                onClick={startCamera}
+                className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+              >
+                Take Photo
+              </button>
+              <label className="cursor-pointer inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                Upload Photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      setFile(file);
+                      setPreview(URL.createObjectURL(file));
+                    }
+                  }}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <video
+                ref={videoRef}
+                className="w-full h-auto max-h-64 rounded-md border border-gray-300"
+                autoPlay
+                playsInline
+                muted
+              />
+              <canvas ref={canvasRef} className="hidden" />
+              <div className="flex space-x-2">
+                <button
+                  type="button"
+                  onClick={takeSnapshot}
+                  className="flex-1 inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                >
+                  Capture
+                </button>
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="flex-1 inline-flex justify-center py-2 px-4 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {preview && (
+            <div className="mt-2 relative">
+              <img
+                src={preview}
+                alt="Preview"
+                className="h-48 w-full object-cover rounded-md border border-gray-300"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setFile(null);
+                  setPreview(null);
+                }}
+                className="absolute top-2 right-2 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Health Metrics Toggle */}
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={() => setShowHealthMetrics(!showHealthMetrics)}
+            className="text-sm font-medium text-blue-600 hover:text-blue-800 focus:outline-none"
+          >
+            {showHealthMetrics ? 'Hide' : 'Show'} Health Metrics
+          </button>
+        </div>
+
+        {/* Health Metrics */}
+        {showHealthMetrics && (
+          <div className="space-y-4 p-4 bg-gray-50 rounded-md">
+            <h3 className="text-lg font-medium text-gray-900">Health Metrics</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700">
+                  Calories (kcal)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  {...register('healthMetrics.calories')}
+                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700">
+                  Fat (g)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  {...register('healthMetrics.fatGrams')}
+                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700">
+                  Sugar (g)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  {...register('healthMetrics.sugarGrams')}
+                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700">
+                  Protein (g)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  {...register('healthMetrics.proteinGrams')}
+                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-sm font-medium text-gray-700">
+                  Health Notes
+                </label>
+                <textarea
+                  rows={3}
+                  {...register('healthNotes')}
+                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                  placeholder="Any additional health-related notes..."
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* IoT Device Toggle */}
+        <div className="flex items-center">
+          <input
+            type="checkbox"
+            id="isIot"
+            {...register('isIot')}
+            className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+          />
+          <label htmlFor="isIot" className="ml-2 block text-sm text-gray-700">
+            This is an IoT device submission
+          </label>
+        </div>
+
+        {watch('isIot') && (
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-gray-700">
+              IoT Device ID
+            </label>
+            <input
+              type="text"
+              {...register('iotDeviceId')}
+              className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+              placeholder="Enter device ID"
+            />
+          </div>
+        )}
+
+        {/* Submit Button */}
+        <div className="pt-4">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {submitting ? 'Submitting...' : 'Submit Audit'}
+          </button>
+        </div>
+
+        {/* Result Message */}
+        {resultMsg && (
+          <div className={`mt-4 p-3 rounded-md text-sm ${
+            resultMsg.startsWith('✅') ? 'bg-green-50 text-green-700' :
+            resultMsg.startsWith('❌') ? 'bg-red-50 text-red-700' :
+            'bg-blue-50 text-blue-700'
+          }`}>
+            {resultMsg}
+          </div>
+        )}
+      </form>
+    </div>
+  );
+}

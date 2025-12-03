@@ -1,0 +1,176 @@
+/* Policy Maker Layout Styles */
+
+/* Base styles */
+.policy-container {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: #f9fafb;
+}
+
+/* Header styles */
+.policy-header {
+  background-color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  z-index: 10;
+}
+
+/* Sidebar styles */
+.policy-sidebar {
+  background-color: #1e293b;
+  color: #f8fafc;
+  width: 280px;
+  transition: transform 0.3s ease;
+}
+
+.policy-sidebar a {
+  color: #94a3b8;
+  transition: all 0.2s ease;
+}
+
+.policy-sidebar a:hover,
+.policy-sidebar a.active {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Main content area */
+.policy-main {
+  flex: 1;
+  padding: 1.5rem;
+  margin-left: 280px;
+  transition: margin 0.3s ease;
+}
+
+/* Responsive styles */
+@media (max-width: 1024px) {
+  .policy-sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    transform: translateX(-100%);
+    z-index: 20;
+  }
+
+  .policy-sidebar.open {
+    transform: translateX(0);
+  }
+
+  .policy-main {
+    margin-left: 0;
+  }
+}
+
+/* Form styles */
+.policy-form {
+  background-color: #ffffff;
+  border-radius: 0.5rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  padding: 1.5rem;
+}
+
+/* Card styles */
+.policy-card {
+  background-color: #ffffff;
+  border-radius: 0.5rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+/* Button styles */
+.policy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1rem;
+  border-radius: 0.375rem;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.policy-btn-primary {
+  background-color: #3b82f6;
+  color: #ffffff;
+}
+
+.policy-btn-primary:hover {
+  background-color: #2563eb;
+}
+
+/* Table styles */
+.policy-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.policy-table th,
+.policy-table td {
+  padding: 0.75rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.policy-table th {
+  background-color: #f8fafc;
+  font-weight: 600;
+  color: #475569;
+}
+
+/* Alert styles */
+.policy-alert {
+  padding: 1rem;
+  border-radius: 0.375rem;
+  margin-bottom: 1rem;
+}
+
+.policy-alert-success {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border-left: 4px solid #10b981;
+}
+
+.policy-alert-error {
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border-left: 4px solid #ef4444;
+}
+
+/* Utility classes */
+.policy-mt-4 {
+  margin-top: 1rem;
+}
+
+.policy-mb-4 {
+  margin-bottom: 1rem;
+}
+
+.policy-p-4 {
+  padding: 1rem;
+}
+
+/* Dark mode support */
+@media (prefers-color-scheme: dark) {
+  .policy-container {
+    background-color: #0f172a;
+    color: #f8fafc;
+  }
+
+  .policy-header,
+  .policy-card,
+  .policy-form {
+    background-color: #1e293b;
+    color: #f8fafc;
+  }
+
+  .policy-table th,
+  .policy-table td {
+    border-color: #334155;
+  }
+
+  .policy-table th {
+    background-color: #1e293b;
+    color: #cbd5e1;
+  }
+}
